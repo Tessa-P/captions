@@ -15,6 +15,6 @@ Phones send sound to a small relay on Cloudflare Workers. The relay gets text fr
 
 ## Updating the site
 
-Cloudflare is meant to be linked to this repository (Worker > Settings > Builds), so a push to `main` goes live by itself.
+Cloudflare is linked to this repository (Worker > Settings > Builds), so a push to `main` goes live by itself.
 
 The Deepgram key (`DEEPGRAM_API_KEY`) and family code (`FAMILY_CODE`) are stored as secrets in Cloudflare. Never put them in this repository.
