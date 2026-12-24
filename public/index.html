@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<title>Grandma's captions</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#150d18);--ink:light-dark(#120a14,#fff);--name:light-dark(#7a1f6b,#f3a8e2);--bar:light-dark(#4b1748,#3a1238);--stop:#ffd9d2;--size:56px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;height:100dvh;background:var(--bg);color:var(--ink);font:18px/1.4 "Atkinson Hyperlegible",Verdana,sans-serif;overflow:hidden}
+button,input{font:inherit}
+button{cursor:pointer;min-height:48px;border-radius:10px;border:2px solid #fff;background:transparent;color:#fff;padding:8px 18px}
+:focus-visible{outline:4px solid #ff8fd8;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{flex:1;overflow-y:auto;display:flex;flex-direction:column;padding:24px clamp(16px,4vw,64px)}
+#lines{margin-top:auto;font-size:var(--size);line-height:1.3;overflow-wrap:break-word}
+#lines p{margin:0 0 .3em}
+#lines h2{margin:.5em 0 .1em;font-size:max(20px,.5em);line-height:1.2;color:var(--name)}
+#jump{position:absolute;right:24px;bottom:24px;background:var(--bar)}
+.wrap{position:relative;flex:1;min-height:0;display:flex}
+main{width:100%}
+#msg{margin:0;padding:12px clamp(16px,4vw,64px);background:var(--stop);color:#3b0a05;font-size:20px}
+</style>
+<div class="wrap">
+<main id="view" tabindex="0" aria-label="Captions">
+<div id="lines"><p id="hint">Scan the code with a phone, then talk. The words will show up here.</p></div>
+</main>
+<button id="jump" hidden>Go to newest words</button>
+</div>
+<p id="msg" role="alert" hidden></p>
+<style>
+footer{background:var(--bar);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:14px clamp(16px,4vw,64px)}
+#add{background:#fff;color:#4b1748;font-weight:700;font-size:20px;min-height:56px}
+button:disabled{opacity:.6;cursor:default}#go.on{background:var(--stop);color:#7a1408}
+#state{max-width:22em}
+#state::before{content:"";display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #fff;margin-right:8px;vertical-align:-1px}
+#state.on::before{background:#fff}#state.hear::before{background:#ff8fd8;border-color:#ff8fd8;transform:scale(1.35)}
+label{display:flex;align-items:center;gap:10px}
+.size{flex:1 1 260px}
+#size{flex:1;height:44px;accent-color:#ff8fd8}
+dialog{border:0;border-radius:18px;padding:28px;max-width:min(92vw,460px);text-align:center;background:#fff;color:#120a14;font-size:20px}
+dialog::backdrop{background:rgb(20 5 20/.7)}dialog h2{margin:0 0 8px;font-size:30px;line-height:1.15}dialog p{margin:0 0 14px}
+dialog button{background:#4b1748;border-color:#4b1748;font-size:20px;margin-top:14px}
+#qr svg{width:min(70vw,48vh,320px);height:auto;display:block;margin:auto}#addr{overflow-wrap:anywhere;font-size:17px}
+dialog input{display:block;width:100%;height:54px;border:2px solid #4b1748;border-radius:10px;padding:0 14px;margin-top:6px;background:#fff;color:#120a14}
+dialog label{display:block;text-align:left}
+</style>
+<footer>
+<button id="add">Add a phone</button>
+<span id="state">Connecting…</span>
+<label class="size" for="size">Text size <input id="size" type="range" min="24" max="140" step="2" value="56"></label>
+<button id="go">Use laptop mic</button>
+<button id="clear">Clear</button>
+<button id="full">Full screen</button>
+</footer>
+<dialog id="qrbox"><h2>Scan to talk</h2><p>Point a phone's camera at this code.</p><div id="qr"></div><p id="addr"></p><button id="qrclose">Done</button></dialog>
+<dialog id="codebox"><form id="codeform"><h2>Family code</h2><p>You only need to do this once on this laptop.</p><label for="code">Code<input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label><button>Open captions</button></form></dialog>
+<script src="/qrcode.js"></script>
+<script type="module">
+import { Link, Mic, Awake, WHY, load, save, micProblem } from "/link.js";
+const $ = id => document.getElementById(id);
+const view = $("view"), box = $("lines"), hint = $("hint");
+
+/* ---------- Captions ---------- */
+let lines = [], undo = null, pinned = true;
+const hues = [320, 215, 150, 25, 265, 190, 95, 0], seen = [];
+const colour = who => { let i = seen.indexOf(who); if (i < 0) i = seen.push(who) - 1; const h = hues[i % hues.length]; return `light-dark(hsl(${h} 75% 28%),hsl(${h} 85% 80%))`; };
+function render() {
+  box.replaceChildren();
+  let prev = null;
+  for (const l of lines) {
+    if (l.who !== prev) { const h = document.createElement("h2"); h.textContent = l.who; h.style.color = colour(l.who); box.append(h); prev = l.who; }
+    const p = document.createElement("p"); p.textContent = l.text; box.append(p);
+  }
+  if (!lines.length) box.append(hint);
+  if (pinned) view.scrollTop = view.scrollHeight;
+  $("jump").hidden = pinned;
+}
+function caption(m) {
+  const text = m.text.charAt(0).toUpperCase() + m.text.slice(1), l = lines.find(l => l.id === m.id);
+  if (l) l.text = text;
+  else {
+    if (undo) { undo = null; $("clear").textContent = "Clear"; }
+    lines.push({ id: m.id, who: m.who, text });
+    if (lines.length > 300) lines.shift();
+    if ($("qrbox").open) $("qrbox").close();   /* someone is talking: get the code out of the way */
+  }
+  render();
+}
+view.addEventListener("scroll", () => { pinned = view.scrollHeight - view.scrollTop - view.clientHeight < 60; $("jump").hidden = pinned; });
+$("jump").onclick = () => { pinned = true; render(); };
+new ResizeObserver(() => { if (pinned) view.scrollTop = view.scrollHeight; }).observe(view);
+
+/* ---------- Controls ---------- */
+const setSize = v => { document.documentElement.style.setProperty("--size", v + "px"); if (pinned) view.scrollTop = view.scrollHeight; };
+$("size").value = load("size") || 56; setSize($("size").value);
+$("size").oninput = e => { setSize(e.target.value); save("size", e.target.value); };
+$("clear").onclick = () => {
+  if (undo) { lines = undo; undo = null; } else if (lines.length) { undo = lines; lines = []; }
+  $("clear").textContent = undo ? "Undo clear" : "Clear"; pinned = true; render();
+};
+$("full").onclick = () => { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); p?.catch(() => say("Press F11 for full screen.")); };
+document.addEventListener("fullscreenchange", () => $("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen");
+function say(t) { $("msg").textContent = t || ""; $("msg").hidden = !t; }
+function status(t, c) { $("state").textContent = t; $("state").className = c || ""; }
+
+/* ---------- Adding phones ---------- */
+$("add").onclick = () => {
+  const q = qrcode(0, "M"); q.addData(location.origin + "/talk#" + encodeURIComponent(load("code") || "")); q.make();
+  $("qr").innerHTML = q.createSvgTag({ scalable: true, margin: 8 });
+  $("addr").textContent = "Or go to " + location.host + "/talk"; $("qrbox").showModal();
+};
+$("qrclose").onclick = () => $("qrbox").close();
+
+/* ---------- Connection ---------- */
+let link = null; const awake = new Awake();
+function askCode() { $("code").value = ""; if (!$("codebox").open) $("codebox").showModal(); }
+$("codebox").addEventListener("cancel", e => e.preventDefault());
+$("codeform").onsubmit = e => { e.preventDefault(); save("code", $("code").value.trim()); $("codebox").close(); say(""); connect(); };
+function connect() {
+  if (!load("code")) return askCode();
+  link?.close(); status("Connecting…");
+  link = new Link(() => ({ role: "screen", code: load("code") }), m => {
+    if (m.type === "caption") caption(m);
+    if (m.type === "remove") { lines = lines.filter(l => l.id !== m.id); render(); }
+    if (m.type === "welcome" || m.type === "ok") say("");
+    if (m.type === "speakers") status(m.names.length ? "Listening to " + m.names.join(", ") : "Waiting for a phone", m.names.length ? "on" : "");
+    if (m.type === "offline") status("Reconnecting…");
+    if (m.type === "problem") say(WHY[m.reason]);
+    if (m.type === "refused") { status("Not connected"); say(WHY[m.reason]); if (m.reason === "code") askCode(); }
+  });
+}
+awake.on(); connect();
+
+/* ---------- The laptop's own mic: for one-on-one without a phone ---------- */
+let mic = null, micLink = null;
+function micOff(why) { mic?.stop(); micLink?.close(); mic = micLink = null; $("go").textContent = "Use laptop mic"; $("go").className = ""; if (why) say(why); }
+$("go").onclick = () => {
+  if (mic) return micOff();
+  micLink = new Link(() => ({ role: "speaker", name: "Laptop", code: load("code") }), m => { if (m.type === "refused") micOff(WHY[m.reason]); });
+  const mine = mic = new Mic(micLink);
+  mine.onended = () => micOff("The laptop microphone was disconnected.");
+  mine.start().catch(e => { if (mic === mine) micOff(micProblem(e)); });
+  $("go").textContent = "Stop laptop mic"; $("go").className = "on";
+};
+</script>
+</body>
+</html>

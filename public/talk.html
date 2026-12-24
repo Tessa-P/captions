@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en-CA"><head><meta charset="utf-8"><title>Talk to Grandma</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark;--v:0}*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:#4b1748;color:#fff;font:19px/1.4 "Atkinson Hyperlegible",Verdana,sans-serif;display:flex;flex-direction:column;align-items:center;gap:20px;padding:28px 20px;text-align:center}
+h1{margin:0;font-size:32px;line-height:1.1}p{margin:0;max-width:34ch}
+label.f{width:100%;max-width:340px;text-align:left}label.f input{display:block;width:100%;height:54px;margin-top:6px;border:0;border-radius:10px;padding:0 14px;font:inherit;background:#fff;color:#120a14}
+#talk{width:min(64vw,260px);aspect-ratio:1;border-radius:50%;border:0;background:#fff;color:#4b1748;font-family:inherit;font-weight:700;font-size:28px;line-height:1.15;margin:auto 0;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#talk.on{background:#ffd9d2;color:#7a1408;box-shadow:0 0 0 calc(var(--v)*46px) #ff8fd8}
+:focus-visible{outline:4px solid #ff8fd8;outline-offset:4px}
+#msg{background:#ffd9d2;color:#3b0a05;border-radius:10px;padding:12px 16px}
+#holdrow{display:flex;gap:12px;align-items:center;min-height:44px}#hold{width:26px;height:26px;accent-color:#ff8fd8}
+small{font-size:15px;max-width:42ch}
+</style></head><body>
+<h1>Talk to Grandma</h1>
+<label class="f" for="name">Your name<input id="name" maxlength="30" autocomplete="given-name"></label>
+<label class="f" id="coderow" for="code" hidden>Family code<input id="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+<button id="talk">Start talking</button>
+<p id="state" role="status">Your words will show up on her laptop.</p>
+<p id="msg" role="alert" hidden></p>
+<label id="holdrow"><input id="hold" type="checkbox">Only send while I hold the button</label>
+<small>Keep this page open and your phone near you. Your voice is turned into text by Deepgram. Nothing is recorded or saved here.</small>
+<script type="module">
+import { Link, Mic, Awake, WHY, load, save, micProblem } from "/link.js";
+const $ = i => document.getElementById(i), awake = new Awake();
+const fromQR = decodeURIComponent(location.hash.slice(1));
+if (fromQR) { save("code", fromQR); history.replaceState(null, "", "/talk"); }
+$("code").value = load("code") || ""; $("coderow").hidden = !!$("code").value;
+$("name").value = load("name") || ""; $("hold").checked = load("hold") === "1";
+let link = null, mic = null, on = false, screen = true, trouble = "", offline = false;
+const say = t => { $("msg").textContent = t || ""; $("msg").hidden = !t; };
+function draw() {
+  const hold = $("hold").checked, sending = on && !(mic?.muted);
+  $("talk").className = sending ? "on" : "";
+  $("talk").textContent = !on ? "Start talking" : hold ? (sending ? "Sending" : "Hold to talk") : "Tap to stop";
+  $("state").textContent = !on ? "Your words will show up on her laptop." : offline ? "Reconnecting…" : !screen ? "Connected, but the captions screen isn't open on the laptop." : sending ? "Grandma's screen is showing your words." : "Hold the button while you speak.";
+  say(trouble);
+  if (!sending) document.documentElement.style.setProperty("--v", 0);
+}
+function stop(why = "") { on = false; link?.close(); mic?.stop(); link = mic = null; awake.off(); trouble = why; offline = false; draw(); }
+function start() {
+  const name = $("name").value.trim(), code = $("code").value.trim();
+  if (!name) { trouble = "Type your name first."; draw(); return $("name").focus(); }
+  if (!code) { $("coderow").hidden = false; trouble = "Type the family code, or scan the QR code on the laptop."; draw(); return $("code").focus(); }
+  save("name", name); save("code", code); trouble = ""; on = true;
+  link = new Link(() => ({ role: "speaker", name: $("name").value.trim(), code }), m => {
+    if (m.type === "welcome") offline = false;
+    if (m.type === "offline") offline = true;
+    if (m.type === "screen") screen = m.open;
+    if (m.type === "problem") trouble = WHY[m.reason];
+    if (m.type === "ok") trouble = "";
+    if (m.type === "refused") { if (m.reason === "code") $("coderow").hidden = false; return stop(WHY[m.reason]); }
+    draw();
+  });
+  const mine = mic = new Mic(link);
+  mine.muted = $("hold").checked;
+  mine.onlevel = v => document.documentElement.style.setProperty("--v", v);
+  mine.onended = () => stop("The microphone was taken by another app or a call. Tap to start again.");
+  mine.start().catch(e => { if (mic === mine) stop(micProblem(e)); });
+  awake.on(); draw();
+}
+const b = $("talk");
+b.onclick = () => { if (!on) { start(); } else if (!$("hold").checked) stop(); };
+const press = v => { if (on && $("hold").checked && mic) { mic.muted = !v; draw(); } };
+b.onpointerdown = e => { b.setPointerCapture?.(e.pointerId); press(true); };
+b.onpointerup = b.onpointercancel = () => setTimeout(() => press(false), 250);   /* catch the last word */
+b.onkeydown = e => { if (e.key === " " && !e.repeat) press(true); }; b.onkeyup = e => { if (e.key === " ") press(false); };
+b.oncontextmenu = e => e.preventDefault();
+$("hold").onchange = () => { save("hold", $("hold").checked ? "1" : "0"); if (mic) mic.muted = $("hold").checked; draw(); };
+$("name").onchange = () => { save("name", $("name").value.trim()); link?.send({ type: "name", name: $("name").value }); };
+/* Phones cut the mic when the page is hidden: be honest about it on return. */
+document.addEventListener("visibilitychange", () => { if (on && document.hidden) stop("Stopped because you left this page. Tap to start again."); });
+draw();
+</script></body></html>
