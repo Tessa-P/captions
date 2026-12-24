@@ -39,14 +39,14 @@ function draw() {
   say(trouble);
   if (!sending) document.documentElement.style.setProperty("--v", 0);
 }
-function stop(why = "") { on = false; link?.close(); mic?.stop(); link = mic = null; awake.off(); trouble = why; offline = false; draw(); }
+function stop(why = "") { on = false; clearTimeout(letGo); letGo = 0; link?.close(); mic?.stop(); link = mic = null; awake.off(); trouble = why; offline = false; draw(); }
 function start() {
   const name = $("name").value.trim(), code = $("code").value.trim();
   if (!name) { trouble = "Type your name first."; draw(); return $("name").focus(); }
   if (!code) { $("coderow").hidden = false; trouble = "Type the family code, or scan the QR code on the laptop."; draw(); return $("code").focus(); }
   save("name", name); save("code", code); trouble = ""; on = true;
   link = new Link(() => ({ role: "speaker", name: $("name").value.trim(), code }), m => {
-    if (m.type === "welcome") offline = false;
+    if (m.type === "welcome") { offline = false; if ($("hold").checked && mic && !mic.muted) link.send({ type: "press" }); }
     if (m.type === "offline") offline = true;
     if (m.type === "screen") screen = m.open;
     if (m.type === "name") { $("name").value = m.name; save("name", m.name); }   /* renamed on the laptop */
@@ -64,12 +64,19 @@ function start() {
 }
 const b = $("talk");
 b.onclick = () => { if (!on) { start(); } else if (!$("hold").checked) stop(); };
-const press = v => { if (on && $("hold").checked && mic) { mic.muted = !v; draw(); } };
-b.onpointerdown = e => { b.setPointerCapture?.(e.pointerId); press(true); };
-b.onpointerup = b.onpointercancel = () => setTimeout(() => press(false), 250);   /* catch the last word */
+/* Each press is its own reply on the laptop. */
+let letGo = 0;
+function mute() { clearTimeout(letGo); letGo = 0; if (mic && !mic.muted) { mic.muted = true; link?.send({ type: "release" }); } }
+function press(down) {
+  if (!on || !$("hold").checked || !mic) return;
+  if (down) { mute(); mic.muted = false; link.send({ type: "press" }); draw(); }
+  else if (!mic.muted && !letGo) letGo = setTimeout(() => { mute(); draw(); }, 250);   /* catch the last word */
+}
+b.onpointerdown = e => { try { b.setPointerCapture(e.pointerId); } catch {} press(true); };
+b.onpointerup = b.onpointercancel = () => press(false);
 b.onkeydown = e => { if (e.key === " " && !e.repeat) press(true); }; b.onkeyup = e => { if (e.key === " ") press(false); };
 b.oncontextmenu = e => e.preventDefault();
-$("hold").onchange = () => { save("hold", $("hold").checked ? "1" : "0"); if (mic) mic.muted = $("hold").checked; draw(); };
+$("hold").onchange = () => { save("hold", $("hold").checked ? "1" : "0"); if ($("hold").checked) mute(); else { mute(); if (mic) mic.muted = false; } draw(); };
 $("name").onchange = () => { save("name", $("name").value.trim()); link?.send({ type: "name", name: $("name").value }); };
 /* Phones cut the mic when the page is hidden: be honest about it on return. */
 document.addEventListener("visibilitychange", () => { if (on && document.hidden) stop("Stopped because you left this page. Tap to start again."); });

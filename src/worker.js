@@ -38,6 +38,8 @@ export class Room extends DurableObject {
         me = m.role === "screen" ? this.addScreen(ws) : this.addSpeaker(ws, m.name);
       } else if (m.type === "ping") send(ws, { type: "pong" });
       else if (m.type === "name" && me.role === "speaker") this.rename(me, m.name);
+      else if (m.type === "press" && me.role === "speaker") me.track.held = true;
+      else if (m.type === "release" && me.role === "speaker") { me.track.held = false; me.track.cut(); }
       else if (m.type === "rename" && me.role === "screen") {
         const p = this.speakers.get(m.id);
         if (p && String(m.name || "").trim()) { this.rename(p, m.name); send(p.ws, { type: "name", name: p.name }); }
@@ -59,7 +61,8 @@ export class Room extends DurableObject {
   addSpeaker(ws, name) {
     if (this.speakers.size >= MAX_SPEAKERS) return this.refuse(ws, "full");
     const p = { role: "speaker", id: this.nextId++, ws, name: cleanName(name), track: new Track(),
-      dg: null, opening: false, backlog: [], fails: 0, retryAt: 0, heard: Date.now(), utt: null };
+      dg: null, opening: false, backlog: [], fails: 0, retryAt: 0, heard: Date.now(), utt: null,
+      turn: 0, sent: 0, cuts: [] };
     this.speakers.set(p.id, p);
     send(ws, { type: "welcome" }); this.roster();
     return p;
@@ -92,13 +95,21 @@ export class Room extends DurableObject {
       if (f.level > TUNE.speechDb) p.heard = now;
       if (p.utt && f.level > TUNE.speechDb) { p.utt.sum += f.level; p.utt.n++; }
       if (!this.screens.size) { p.backlog = []; if (p.dg) this.hangUp(p); continue; }  // no screen: don't spend credit
-      if (p.dg) p.dg.send(f.pcm.slice().buffer);
-      else { p.backlog.push(f.pcm); if (p.backlog.length > 50) p.backlog.shift(); this.dial(p); }
+      if (p.dg) this.feed(p, f);
+      else { p.backlog.push(f); if (p.backlog.length > 50) p.backlog.shift(); this.dial(p); }
     }
     if (now - p.heard > QUIET_STOP_MS) { send(p.ws, { type: "refused", reason: "quiet" }); p.ws.close(4002, "quiet"); this.leave(p); }
   }
 
-  hangUp(p) { const d = p.dg; p.dg = null; this.settle(p); try { d.send('{"type":"CloseStream"}'); d.close(); } catch {} }
+  /* Sends sound on, and marks where each button press ended so its words can be kept together. */
+  feed(p, f) {
+    if (f.pcm.length) { p.dg.send(f.pcm.slice().buffer); p.sent += f.pcm.length / 16000; }
+    if (f.cut) { p.cuts.push(p.sent); p.dg.send('{"type":"Finalize"}'); }
+  }
+  newTurn(p) { this.settle(p); p.turn = this.nextId++; }
+  endLine(p) { if (p.cuts.length) this.newTurn(p); else this.settle(p); p.cuts = []; p.sent = 0; }
+
+  hangUp(p) { const d = p.dg; p.dg = null; this.endLine(p); try { d.send('{"type":"CloseStream"}'); d.close(); } catch {} }
 
   /* Each speaker gets their own line to the speech service. The key never leaves this server. */
   async dial(p) {
@@ -122,29 +133,31 @@ export class Room extends DurableObject {
     }
     dg.accept();
     if (!this.speakers.has(p.id) || !this.screens.size) { try { dg.close(); } catch {} return; }
-    p.dg = dg;
+    p.dg = dg; p.cuts = []; p.sent = 0;
     if (p.fails) { this.toScreens({ type: "ok" }); send(p.ws, { type: "ok" }); }
     dg.addEventListener("message", e => {
       if (p.dg !== dg || typeof e.data !== "string") return;
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.type === "Results") { p.fails = 0; this.words(p, m); }
     });
-    const lost = () => { if (p.dg !== dg) return; p.dg = null; p.fails++; p.retryAt = Date.now() + 500 * p.fails; this.settle(p); };
+    const lost = () => { if (p.dg !== dg) return; p.dg = null; p.fails++; p.retryAt = Date.now() + 500 * p.fails; this.endLine(p); };
     dg.addEventListener("close", lost); dg.addEventListener("error", lost);
-    for (const b of p.backlog) dg.send(b.slice().buffer);
+    for (const f of p.backlog) this.feed(p, f);
     p.backlog = [];
   }
 
   words(p, m) {
     const text = (m.channel?.alternatives?.[0]?.transcript || "").trim(), now = Date.now();
+    while (p.cuts.length && m.start >= p.cuts[0] - 0.05) { p.cuts.shift(); this.newTurn(p); }   // words from the next press
     if (text) {
-      p.utt ||= { id: this.nextId++, pid: p.id, done: "", t0: now, sum: p.track.levels.at(-1)?.v || 0, n: 1, shown: false };
+      p.utt ||= { id: this.nextId++, pid: p.id, turn: p.turn, done: "", t0: now, sum: p.track.levels.at(-1)?.v || 0, n: 1, shown: false };
       p.utt.t1 = now;
       p.utt.text = (p.utt.done + " " + text).trim();
       if (m.is_final) p.utt.done = p.utt.text;
       this.show(p, false);
     }
     if (p.utt && (m.speech_final || (m.is_final && p.utt.done.length > 180 && /[.?!]$/.test(p.utt.done)))) this.settle(p);
+    if (m.from_finalize && p.cuts.length) { p.cuts.shift(); this.newTurn(p); }
   }
   settle(p) { if (p.utt) { this.show(p, true); p.utt = null; } }
 
@@ -161,7 +174,7 @@ export class Room extends DurableObject {
       if (loser === u) return;
     }
     u.shown = true;
-    this.toScreens({ type: "caption", id: u.id, pid: p.id, who: p.name, text: u.text, final });
+    this.toScreens({ type: "caption", id: u.id, pid: p.id, turn: u.turn, who: p.name, text: u.text, final });
   }
 }
 

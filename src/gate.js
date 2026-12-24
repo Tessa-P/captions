@@ -22,12 +22,17 @@ export class Track {
   push(seq, pcm, now) {
     this.base = Math.min(this.base + 0.02, now - seq * FRAME_MS);
     const t = this.base + seq * FRAME_MS, db = loudness(pcm);
-    this.floor = this.floor === null ? db : Math.min(this.floor + 0.05, db);
-    this.floor = Math.max(-70, Math.min(-35, this.floor));
-    this.levels.push({ t, v: db - this.floor });
+    const muted = !pcm.some(x => x);   // button not held: not a real background level
+    if (!muted) {
+      this.floor = this.floor === null ? Math.min(-50, db) : Math.min(this.floor + 0.05, db);
+      this.floor = Math.max(-70, Math.min(-35, this.floor));
+    }
+    this.levels.push({ t, v: muted ? 0 : db - this.floor });
     while (this.levels.length > 40) this.levels.shift();
-    this.queue.push({ t, pcm });
+    this.queue.push({ t, pcm, held: this.held });
   }
+  /* The button was let go: whatever comes after this point is a new reply. */
+  cut() { if (this.queue.length) this.queue.at(-1).cut = true; else this.queue.push({ t: 0, pcm: new Int16Array(0), cut: true }); }
   at(t) {
     let s = 0, n = 0;
     for (const l of this.levels) if (Math.abs(l.t - t) <= TUNE.windowMs) { s += l.v; n++; }
@@ -42,8 +47,9 @@ export function release(track, others) {
     const f = track.queue.shift(), mine = track.at(f.t);
     let loudest = 0;
     for (const o of others) loudest = Math.max(loudest, o.at(f.t));
-    const theirs = loudest > TUNE.speechDb && loudest - mine > TUNE.marginDb;
-    out.push({ pcm: theirs ? new Int16Array(f.pcm.length) : f.pcm, level: theirs ? 0 : mine });
+    /* holding the button means "I'm the one talking", so that sound is never blanked */
+    const theirs = !f.held && loudest > TUNE.speechDb && loudest - mine > TUNE.marginDb;
+    out.push({ pcm: theirs ? new Int16Array(f.pcm.length) : f.pcm, level: theirs ? 0 : mine, cut: f.cut });
   }
   return out;
 }
