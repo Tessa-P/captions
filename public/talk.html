@@ -49,6 +49,7 @@ function start() {
     if (m.type === "welcome") offline = false;
     if (m.type === "offline") offline = true;
     if (m.type === "screen") screen = m.open;
+    if (m.type === "name") { $("name").value = m.name; save("name", m.name); }   /* renamed on the laptop */
     if (m.type === "problem") trouble = WHY[m.reason];
     if (m.type === "ok") trouble = "";
     if (m.type === "refused") { if (m.reason === "code") $("coderow").hidden = false; return stop(WHY[m.reason]); }

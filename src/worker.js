@@ -37,7 +37,11 @@ export class Room extends DurableObject {
         }
         me = m.role === "screen" ? this.addScreen(ws) : this.addSpeaker(ws, m.name);
       } else if (m.type === "ping") send(ws, { type: "pong" });
-      else if (m.type === "name" && me.role === "speaker") { me.name = cleanName(m.name); this.roster(); }
+      else if (m.type === "name" && me.role === "speaker") this.rename(me, m.name);
+      else if (m.type === "rename" && me.role === "screen") {
+        const p = this.speakers.get(m.id);
+        if (p && String(m.name || "").trim()) { this.rename(p, m.name); send(p.ws, { type: "name", name: p.name }); }
+      }
     });
     const gone = () => { clearTimeout(late); if (me) this.leave(me); me = null; };
     ws.addEventListener("close", gone); ws.addEventListener("error", gone);
@@ -69,8 +73,13 @@ export class Room extends DurableObject {
     }
     this.roster();
   }
+  rename(p, name) {
+    const was = p.name; p.name = cleanName(name);
+    if (p.name === was) return;
+    this.toScreens({ type: "renamed", id: p.id, was, name: p.name }); this.roster();
+  }
   roster() {
-    this.toScreens({ type: "speakers", names: [...this.speakers.values()].map(p => p.name) });
+    this.toScreens({ type: "speakers", people: [...this.speakers.values()].map(p => ({ id: p.id, name: p.name })) });
     for (const p of this.speakers.values()) send(p.ws, { type: "screen", open: this.screens.size > 0 });
   }
 
@@ -152,7 +161,7 @@ export class Room extends DurableObject {
       if (loser === u) return;
     }
     u.shown = true;
-    this.toScreens({ type: "caption", id: u.id, who: p.name, text: u.text, final });
+    this.toScreens({ type: "caption", id: u.id, pid: p.id, who: p.name, text: u.text, final });
   }
 }
 
