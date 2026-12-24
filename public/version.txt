@@ -1,1 +1,1 @@
-Update 3: each press of the talk button is its own reply
+Update 4: lines always fade from the top down

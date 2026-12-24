@@ -79,7 +79,17 @@ const view = $("view"), box = $("lines"), hint = $("hint");
 const STAY = { seconds: 5, perWord: 0.2, most: 12 };
 const FADE = 600;
 let lines = [], undo = null, pinned = true, started = false;
-const expires = l => l.at + 1000 * Math.min(STAY.most, STAY.seconds + STAY.perWord * l.text.split(" ").length);
+const GAP = 400;
+let lastGone = 0;   /* when the line above the current top one left */
+/* Lines always go from the top down: nothing leaves before the line above it,
+   so when one stays longer, everything below it stays longer too. */
+function schedule() {
+  let above = lastGone;
+  for (const l of lines) {
+    const own = l.at + 1000 * Math.min(STAY.most, STAY.seconds + STAY.perWord * l.text.split(" ").length);
+    above = l.end = Math.max(own, above + GAP);
+  }
+}
 const hues = [320, 215, 150, 25, 265, 190, 95, 0], seen = [];
 const colour = who => { let i = seen.indexOf(who); if (i < 0) i = seen.push(who) - 1; const h = hues[i % hues.length]; return `light-dark(hsl(${h} 75% 28%),hsl(${h} 85% 80%))`; };
 function render() {
@@ -100,12 +110,15 @@ function render() {
 }
 /* Old words fade away. This waits while someone has scrolled up to reread. */
 function fade() {
+  schedule();
   const now = Date.now();
-  for (const l of lines) l.el.style.opacity = pinned ? Math.max(0, Math.min(1, (expires(l) - now) / FADE)) : 1;
+  for (const l of lines) l.el.style.opacity = pinned ? Math.max(0, Math.min(1, (l.end - now) / FADE)) : 1;
 }
 setInterval(() => {
   if (!lines.length) return;
-  if (pinned && lines.some(l => expires(l) <= Date.now())) { lines = lines.filter(l => expires(l) > Date.now()); render(); }
+  schedule();
+  const now = Date.now();
+  if (pinned && lines[0].end <= now) { lastGone = lines.findLast(l => l.end <= now).end; lines = lines.filter(l => l.end > now); render(); }
   else fade();
 }, 100);
 function caption(m) {
