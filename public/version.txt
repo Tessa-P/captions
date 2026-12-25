@@ -1,1 +1,1 @@
-Update 5: caption a video call from the laptop's own sound
+Update 6: any device can show captions or only send sound

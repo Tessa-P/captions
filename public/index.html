@@ -6,8 +6,9 @@
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/captions.css">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#150d18);--ink:light-dark(#120a14,#fff);--name:light-dark(#7a1f6b,#f3a8e2);--bar:light-dark(#4b1748,#3a1238);--stop:#ffd9d2;--size:56px}
+:root{color-scheme:light dark;--stop:#ffd9d2}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -21,23 +22,16 @@ button{cursor:pointer;min-height:48px;border-radius:10px;border:2px solid #fff;b
 </head>
 <body>
 <style>
-main{flex:1;overflow-y:auto;display:flex;flex-direction:column;padding:0 clamp(16px,4vw,64px) 24px}
-#lines{margin-top:auto;font-size:var(--size);line-height:1.3;overflow-wrap:break-word}
-#lines p{margin:0 0 .3em}
-#lines section+section{margin-top:.4em}
-/* The name sticks to the top while that person's words fill the screen. */
-#lines h2{position:sticky;top:0;z-index:1;background:var(--bg);margin:0;padding:.5em 0 .15em;font-size:max(20px,.5em);line-height:1.2;color:var(--name)}
-#jump{position:absolute;right:24px;bottom:24px;background:var(--bar)}
-.wrap{position:relative;flex:1;min-height:0;display:flex}
-main{width:100%}
+#off{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;font-size:24px}#off h1{margin:0 0 12px;font-size:44px;line-height:1.1}#off p{margin:0 0 16px;max-width:36ch}#off a{color:var(--name)}
 #msg{margin:0;padding:12px clamp(16px,4vw,64px);background:var(--stop);color:#3b0a05;font-size:20px}
 </style>
-<div class="wrap">
+<div class="wrap" id="wrap">
 <main id="view" tabindex="0" aria-label="Captions">
 <div id="lines"><p id="hint">Scan the code with a phone, then talk. The words will show up here.</p></div>
 </main>
 <button id="jump" hidden>Go to newest words</button>
 </div>
+<section id="off" hidden><h1>Speaker only</h1><p id="offsays"></p><p><a href="/talk">Use hold-to-talk on this laptop instead</a></p></section>
 <p id="msg" role="alert" hidden></p>
 <style>
 footer{background:var(--bar);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:14px clamp(16px,4vw,64px)}
@@ -65,6 +59,7 @@ dialog label{display:block;text-align:left}dialog ol{text-align:left;padding-lef
 <button id="go">Use laptop mic</button>
 <button id="call">Caption a video call</button>
 <button id="clear">Clear</button>
+<button id="mode">Speaker only</button>
 <button id="full">Full screen</button>
 </footer>
 <dialog id="qrbox"><h2>Scan to talk</h2><p>Point a phone's camera at this code.</p><div id="qr"></div><p id="addr"></p><button id="qrclose">Done</button></dialog>
@@ -73,84 +68,21 @@ dialog label{display:block;text-align:left}dialog ol{text-align:left;padding-lef
 <p>Only the sound is used. Your screen isn't sent anywhere. Everyone in the room should hold their phone's button to talk.</p>
 <button id="callgo">Continue</button> <button id="callcancel">Cancel</button></dialog>
 <dialog id="namebox"><form id="nameform"><h2>Change name</h2><label for="newname">Name<input id="newname" maxlength="30" autocomplete="off" required></label><button>Save</button> <button type="button" id="namecancel">Cancel</button></form></dialog>
-<dialog id="codebox"><form id="codeform"><h2>Family code</h2><p>You only need to do this once on this laptop.</p><label for="code">Code<input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label><button>Open captions</button></form></dialog>
+<dialog id="codebox"><form id="codeform"><h2>Family code</h2><p>You only need to do this once on this laptop.</p><label for="code">Code<input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label><button>Continue</button></form></dialog>
 <script src="/qrcode.js"></script>
 <script type="module">
 import { Link, Mic, laptopSound, Awake, WHY, load, save, micProblem } from "/link.js";
+import { captions } from "/captions.js";
 const $ = id => document.getElementById(id);
-const view = $("view"), box = $("lines"), hint = $("hint");
-
-/* ---------- Captions ---------- */
-/* How long words stay after someone finishes a line: longer lines stay a little longer. */
-const STAY = { seconds: 5, perWord: 0.2, most: 12 };
-const FADE = 600;
-let lines = [], undo = null, pinned = true, started = false;
-const GAP = 400;
-let lastGone = 0;   /* when the line above the current top one left */
-/* Lines always go from the top down: nothing leaves before the line above it,
-   so when one stays longer, everything below it stays longer too. */
-function schedule() {
-  let above = lastGone;
-  for (const l of lines) {
-    const own = l.at + 1000 * Math.min(STAY.most, STAY.seconds + STAY.perWord * l.text.split(" ").length);
-    above = l.end = Math.max(own, above + GAP);
-  }
-}
-const hues = [320, 215, 150, 25, 265, 190, 95, 0], seen = [];
-const colour = who => { let i = seen.indexOf(who); if (i < 0) i = seen.push(who) - 1; const h = hues[i % hues.length]; return `light-dark(hsl(${h} 75% 28%),hsl(${h} 85% 80%))`; };
-function render() {
-  box.replaceChildren();
-  let prev = null, part = null;
-  for (const l of lines) {
-    const reply = l.who + "/" + l.turn;   /* a new person, or a new press of the talk button */
-    if (reply !== prev) {
-      part = document.createElement("section"); box.append(part); prev = reply;
-      const h = document.createElement("h2"); h.textContent = l.who; h.style.color = colour(l.who); part.append(h);
-    }
-    const p = l.el = document.createElement("p"); p.textContent = l.text; part.append(p);
-  }
-  if (!started) box.append(hint);
-  fade();
-  if (pinned) view.scrollTop = view.scrollHeight;
-  $("jump").hidden = pinned;
-}
-/* Old words fade away. This waits while someone has scrolled up to reread. */
-function fade() {
-  schedule();
-  const now = Date.now();
-  for (const l of lines) l.el.style.opacity = pinned ? Math.max(0, Math.min(1, (l.end - now) / FADE)) : 1;
-}
-setInterval(() => {
-  if (!lines.length) return;
-  schedule();
-  const now = Date.now();
-  if (pinned && lines[0].end <= now) { lastGone = lines.findLast(l => l.end <= now).end; lines = lines.filter(l => l.end > now); render(); }
-  else fade();
-}, 100);
-function caption(m) {
-  started = true;
-  const text = m.text.charAt(0).toUpperCase() + m.text.slice(1), l = lines.find(l => l.id === m.id);
-  if (l) { l.text = text; l.at = Date.now(); }
-  else {
-    if (undo) { undo = null; $("clear").textContent = "Clear"; }
-    lines.push({ id: m.id, pid: m.pid, turn: m.turn || 0, who: m.who, text, at: Date.now() });
-    if (lines.length > 300) lines.shift();
-    if ($("qrbox").open) $("qrbox").close();   /* someone is talking: get the code out of the way */
-  }
-  render();
-}
-view.addEventListener("scroll", () => { pinned = view.scrollHeight - view.scrollTop - view.clientHeight < 60; $("jump").hidden = pinned; });
-$("jump").onclick = () => { pinned = true; const now = Date.now(); for (const l of lines.slice(-3)) l.at = now; render(); };
-new ResizeObserver(() => { if (pinned) view.scrollTop = view.scrollHeight; }).observe(view);
+const caps = captions({ view: $("view"), box: $("lines"), hint: $("hint"), jump: $("jump"), onnew() {
+  $("clear").textContent = "Clear";
+  if ($("qrbox").open) $("qrbox").close();   /* someone is talking: get the code out of the way */
+} });
 
 /* ---------- Controls ---------- */
-const setSize = v => { document.documentElement.style.setProperty("--size", v + "px"); if (pinned) view.scrollTop = view.scrollHeight; };
-$("size").value = load("size") || 56; setSize($("size").value);
-$("size").oninput = e => { setSize(e.target.value); save("size", e.target.value); };
-$("clear").onclick = () => {
-  if (undo) { lines = undo; undo = null; for (const l of lines) l.at = Date.now(); } else if (lines.length) { undo = lines; lines = []; }
-  $("clear").textContent = undo ? "Undo clear" : "Clear"; pinned = true; render();
-};
+$("size").value = load("size") || 56; caps.size($("size").value);
+$("size").oninput = e => { caps.size(e.target.value); save("size", e.target.value); };
+$("clear").onclick = () => $("clear").textContent = caps.clear() ? "Undo clear" : "Clear";
 $("full").onclick = () => { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); p?.catch(() => say("Press F11 for full screen.")); };
 document.addEventListener("fullscreenchange", () => $("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen");
 function say(t) { $("msg").textContent = t || ""; $("msg").hidden = !t; }
@@ -165,9 +97,8 @@ $("add").onclick = () => {
 $("qrclose").onclick = () => $("qrbox").close();
 
 /* ---------- Who's connected, and renaming them ---------- */
-let people = [], renaming = null;
-function roster(list) {
-  people = list;
+let renaming = null;
+function roster(people) {
   status(people.length ? "Listening to" : "Waiting for a phone", people.length ? "on" : "");
   if (!people.length) return;
   const row = document.createElement("span"); row.id = "people";
@@ -183,51 +114,62 @@ $("namecancel").onclick = () => $("namebox").close();
 $("nameform").onsubmit = e => {
   e.preventDefault(); const name = $("newname").value.trim();
   if (!name) return;
-  link.send({ type: "rename", id: renaming, name }); $("namebox").close();
+  link?.send({ type: "rename", id: renaming, name }); $("namebox").close();
 };
-function renamed(m) {
-  const i = seen.indexOf(m.was), shared = people.some(p => p.id !== m.id && p.name === m.was);
-  if (i >= 0 && !shared && !seen.includes(m.name)) seen[i] = m.name;   /* keep their colour */
-  for (const l of lines) if (l.pid === m.id) l.who = m.name;
-  render();
-}
-
 /* ---------- Connection ---------- */
-let link = null; const awake = new Awake();
+let link = null, showing = load("show") !== "0", anyone = true; const awake = new Awake();
 function askCode() { $("code").value = ""; if (!$("codebox").open) $("codebox").showModal(); }
 $("codebox").addEventListener("cancel", e => e.preventDefault());
 $("codeform").onsubmit = e => { e.preventDefault(); save("code", $("code").value.trim()); $("codebox").close(); say(""); connect(); };
 function connect() {
   if (!load("code")) return askCode();
-  link?.close(); status("Connecting…");
+  link?.close(); link = null; drawMode();
+  if (!showing) return;
+  status("Connecting…");
   link = new Link(() => ({ role: "screen", code: load("code") }), m => {
-    if (m.type === "caption") caption(m);
-    if (m.type === "remove") { lines = lines.filter(l => l.id !== m.id); render(); }
+    caps.take(m);
     if (m.type === "welcome" || m.type === "ok") say("");
     if (m.type === "speakers") roster(m.people);
-    if (m.type === "renamed") renamed(m);
     if (m.type === "offline") status("Reconnecting…");
     if (m.type === "problem") say(WHY[m.reason]);
     if (m.type === "refused") { status("Not connected"); say(WHY[m.reason]); if (m.reason === "code") askCode(); }
   });
 }
-awake.on(); connect();
+/* Speaker only: this laptop sends sound (its mic, or a video call) and shows no captions. */
+function drawMode() {
+  $("wrap").hidden = $("clear").hidden = !showing; $("size").parentElement.hidden = !showing; $("off").hidden = showing;
+  $("mode").textContent = showing ? "Speaker only" : "Show captions";
+  if (showing) return;
+  const sends = [mic && "its microphone", call && "the video call"].filter(Boolean).join(" and ");
+  status(sends ? "Sending sound" : "Not sending", sends ? "on" : "");
+  $("offsays").textContent = !sends ? "Captions are off on this laptop. Press Use laptop mic or Caption a video call to start sending sound."
+    : `This laptop is sending ${sends}. ` + (anyone ? "Captions show on your other devices." : "No device is showing captions right now.");
+}
+$("mode").onclick = () => { showing = !showing; save("show", showing ? "1" : "0"); say(""); caps.reset(); $("clear").textContent = "Clear"; connect(); };
+/* news for the sound this laptop sends */
+function sender(m, key, off) {
+  if (m.type === "name") save(key, m.name);
+  if (m.type === "screen") { anyone = m.open; drawMode(); }
+  if (m.type === "problem" && !showing) say(WHY[m.reason]);
+  if (m.type === "ok" && !showing) say("");
+  if (m.type === "refused") { off(WHY[m.reason]); if (m.reason === "code") askCode(); }
+}
 
 /* ---------- The laptop's own mic: for one-on-one without a phone ---------- */
 let mic = null, micLink = null;
-function micOff(why) { mic?.stop(); micLink?.close(); mic = micLink = null; $("go").textContent = "Use laptop mic"; $("go").className = ""; if (why) say(why); }
+function micOff(why) { mic?.stop(); micLink?.close(); mic = micLink = null; $("go").textContent = "Use laptop mic"; $("go").className = ""; drawMode(); if (why) say(why); }
 $("go").onclick = () => {
   if (mic) return micOff();
-  micLink = new Link(() => ({ role: "speaker", name: load("laptop-name") || "Laptop", code: load("code") }), m => { if (m.type === "name") save("laptop-name", m.name); if (m.type === "refused") micOff(WHY[m.reason]); });
+  micLink = new Link(() => ({ role: "speaker", name: load("laptop-name") || "Laptop", code: load("code") }), m => sender(m, "laptop-name", micOff));
   const mine = mic = new Mic(micLink);
   mine.onended = () => micOff("The laptop microphone was disconnected.");
   mine.start().catch(e => { if (mic === mine) micOff(micProblem(e)); });
-  $("go").textContent = "Stop laptop mic"; $("go").className = "on";
+  $("go").textContent = "Stop laptop mic"; $("go").className = "on"; drawMode();
 };
 
 /* ---------- A video call on this laptop, captioned as one more speaker ---------- */
 let call = null, callLink = null;
-function callOff(why) { call?.stop(); callLink?.close(); call = callLink = null; $("call").textContent = "Caption a video call"; $("call").className = ""; if (why) say(why); }
+function callOff(why) { call?.stop(); callLink?.close(); call = callLink = null; $("call").textContent = "Caption a video call"; $("call").className = ""; drawMode(); if (why) say(why); }
 $("call").onclick = () => call ? callOff() : navigator.mediaDevices?.getDisplayMedia ? $("callbox").showModal() : say("This browser can't share the laptop's sound. Use Chrome or Edge on a Windows laptop.");
 $("callcancel").onclick = () => $("callbox").close();
 $("callgo").onclick = async () => {
@@ -239,12 +181,11 @@ $("callgo").onclick = async () => {
     return callOff(e.name === "NotAllowedError" ? "" : e.name === "NoSound" ? "The sound wasn't shared. Try again, choose Entire screen, and turn on Also share system audio." : "The laptop's sound couldn't be shared. Try again.");
   }
   if (call !== mine) return;
-  mine.link = callLink = new Link(() => ({ role: "speaker", source: "call", name: load("call-name") || "Video call", code: load("code") }), m => {
-    if (m.type === "name") save("call-name", m.name);
-    if (m.type === "refused") callOff(WHY[m.reason]);
-  });
-  $("call").textContent = "Stop captioning call"; $("call").className = "on";
+  mine.link = callLink = new Link(() => ({ role: "speaker", source: "call", name: load("call-name") || "Video call", code: load("code") }), m => sender(m, "call-name", callOff));
+  $("call").textContent = "Stop captioning call"; $("call").className = "on"; drawMode();
 };
+
+awake.on(); connect();
 </script>
 </body>
 </html>
