@@ -41,18 +41,31 @@ export class Link {
   close() { this.over = true; this.live = false; clearTimeout(this.timer); clearInterval(this.beat); this.ws.close(); }
 }
 
+const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const room = () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...raw } });
+
+/* The laptop's own sound, for a video call. Browsers only offer this as part of screen sharing;
+   the picture is never looked at or sent. */
+export async function laptopSound() {
+  const s = await navigator.mediaDevices.getDisplayMedia({
+    video: { displaySurface: "monitor", frameRate: 1 }, audio: { ...raw, suppressLocalAudioPlayback: false },
+    systemAudio: "include", windowAudio: "system", selfBrowserSurface: "exclude", surfaceSwitching: "exclude" });
+  if (!s.getAudioTracks().length) { s.getTracks().forEach(t => t.stop()); throw Object.assign(new Error("no sound"), { name: "NoSound" }); }
+  return s;
+}
+
 /* Microphone. Loudness processing is off so phones can be compared fairly. */
 export class Mic {
-  constructor(link) { this.link = link; this.seq = 0; this.muted = false; }
+  constructor(link, source = room) { this.link = link; this.source = source; this.seq = 0; this.muted = false; }
   async start() {
     /* made before anything is awaited: iPhones need this to happen inside the tap */
     this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume();
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      this.stream = await this.source();
       await this.ctx.audioWorklet.addModule("/worklet.js");
     } catch (e) { this.stop(); throw e; }
     if (this.dead) { this.stop(); return; }
-    this.node = new AudioWorkletNode(this.ctx, "mic", { numberOfOutputs: 1 });
+    this.node = new AudioWorkletNode(this.ctx, "mic", { numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" });
     this.node.port.onmessage = ({ data }) => {
       const pcm = new Int16Array(data);
       if (this.muted) pcm.fill(0);
@@ -60,7 +73,7 @@ export class Mic {
       this.onlevel?.(Math.min(1, Math.sqrt(s / pcm.length) / 4000));
       const f = new Uint8Array(4 + data.byteLength);
       new DataView(f.buffer).setUint32(0, this.seq++, true); f.set(new Uint8Array(data), 4);
-      this.link.audio(f.buffer);
+      this.link?.audio(f.buffer);
     };
     this.ctx.createMediaStreamSource(this.stream).connect(this.node);
     this.node.connect(this.ctx.destination);   /* silent; keeps Safari running it */

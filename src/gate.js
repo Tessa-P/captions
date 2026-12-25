@@ -7,6 +7,7 @@ export const TUNE = {
   marginDb: 5,     // another phone must be this much louder before this one is muted. Lower = stricter.
   speechDb: 9,     // how far above background noise counts as speech
   windowMs: 200,   // loudness is averaged over this much either side
+  callDb: 26,      // a video call counts as at most this loud, so people near a phone can talk over it
   delayFrames: 3   // wait this many frames, so slower phones can be compared too
 };
 
@@ -36,7 +37,8 @@ export class Track {
   at(t) {
     let s = 0, n = 0;
     for (const l of this.levels) if (Math.abs(l.t - t) <= TUNE.windowMs) { s += l.v; n++; }
-    return n ? s / n : 0;
+    const v = n ? s / n : 0;
+    return this.call ? Math.min(v, TUNE.callDb) : v;
   }
 }
 

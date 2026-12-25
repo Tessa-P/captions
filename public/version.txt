@@ -1,1 +1,1 @@
-Update 4: lines always fade from the top down
+Update 5: caption a video call from the laptop's own sound
